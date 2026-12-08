@@ -1,0 +1,72 @@
+{
+  "_설명": "버스·차량·비용 파라미터. 출처와 상태를 붙였다.",
+  "bus700": {
+    "headway_min": 33,
+    "first_from_yangdeok": "05:25",
+    "last_from_yangdeok": "22:40",
+    "first_from_gigye": "05:50",
+    "last_from_gigye": "22:30",
+    "gigye_to_city_min": 45,
+    "src": "포항시 700번 시간표(평일) PDF: 양덕 출발 32편, 기계환승센터 출발 32편, 구간별 소요시간. 3·4번(양덕발)은 기계세무고 도착, 5·6번(기계발)은 기계세무고 출발 → 모델에선 기계환승센터와 같이 취급",
+    "status": "확보 (편별 시각 + 구간 소요)",
+    "timetable_file": "data/bus/bus700.csv (원본: data/bus/timetables/700번_시간표.pdf, 평일)",
+    "segments_from_yangdeok": "양덕→농협 포항시지부 25→시외버스터미널 10→지곡 15→기계 30 (총 80분)",
+    "segments_from_gigye": "기계→지곡 30→시외버스터미널 15→농협 포항시지부 10→양덕 25 (총 80분)",
+    "city_point": "시외버스터미널 (모델의 '포항 시내' 도착점)",
+    "yangdeok_to_city_min": 35,
+    "city_to_gigye_min": 45
+  },
+  "vehicle": {
+    "type": "중형 승합(카니발·스타리아급) 자율주행 개조",
+    "capacity": 5,
+    "capacity_note": "승객 최대 5명 + 짐 공간(좌석 일부 제거). 시뮬레이션상 차 1대 동시 탑승은 대부분 3~4명, 정원 3~8명 사이 결과 차이 거의 없음",
+    "cost_basis": "retrofit",
+    "depreciation_years": 8,
+    "previous": "11인승 저상 전기 셔틀, 정원 8명 (2026-12-09 변경)",
+    "boarding_min": 1,
+    "transfer_buffer_min": 5,
+    "speed_kmh": {
+      "국도": 60,
+      "본선": 50,
+      "마을길": 30
+    },
+    "max_detour_min": 15,
+    "fleet_sizes_to_test": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "night_window": [
+      "22:00",
+      "06:00"
+    ],
+    "status": "우리 설계값"
+  },
+  "cost": {
+    "drt_manned_daily_cost_krw": 560428,
+    "drt_manned_daily_src": "수원시정연구원 SRI-정책-2024-10: 수원 '똑버스'(DRT) 1대당 1일 표준운송원가 2024년 560,428원 (인건비·연료·감가상각·플랫폼 포함)",
+    "av_shuttle_purchase_krw": [
+      1100000000,
+      1200000000
+    ],
+    "av_shuttle_opex_per_year_krw": 200000000,
+    "av_shuttle_src": "울산매일 2026: 신규 자율주행 셔틀 1대당 구입비 11억~12억 원, 운영비 약 2억 원",
+    "av_retrofit_car_krw": 400000000,
+    "av_retrofit_src": "광남신문 2026: 광주 자율주행 실증차 1대당 약 4억 원(센서 장비 약 1억)",
+    "fare_krw": 1500,
+    "wtp_krw": 1639,
+    "wtp_src": "충남발전연구원 2014 수요응답형교통 이용요금 가치 추정: DRT 1회 지불의사액 평균 1,639원",
+    "status": "참고값(다른 지역 사례)"
+  },
+  "pohang_drt_pilot_2022": {
+    "where": "북구 양덕동",
+    "vehicles": 3,
+    "seats": 11,
+    "riders_per_vehicle_day": 130,
+    "reuse_rate": 0.8,
+    "src": "서울신문 2022.9.27",
+    "status": "확보"
+  }
+}

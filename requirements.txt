@@ -2,3 +2,6 @@ streamlit>=1.40
 pydeck>=0.9
 pandas
 numpy
+networkx
+scipy>=1.9
+matplotlib

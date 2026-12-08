@@ -3,3 +3,4 @@ __pycache__/sim.cpython-312.pyc
 osm-env/
 /cache
 /__pycache__
+data_model/*.gpickle
