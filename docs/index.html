@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>죽장 DRT 관제센터</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23f0803c'/%3E%3Ctext x='16' y='23' font-size='20' font-weight='900' text-anchor='middle' fill='%23111' font-family='sans-serif'%3ED%3C/text%3E%3C/svg%3E">
+<link rel="stylesheet" href="lib/leaflet/leaflet.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="logo">D</div>
+    <div>
+      <div class="brand-name">죽장 DRT 관제센터</div>
+      <div class="brand-sub">포항시 죽장면 · 자율주행 수요응답형 교통</div>
+    </div>
+  </div>
+
+  <div class="clock-box">
+    <div class="clock" id="clock">06:00</div>
+    <div class="clock-sub" id="clockSub">평일 · 차량 3대 · 수요 base</div>
+  </div>
+
+  <div class="controls">
+    <button class="btn icon" id="btnPlay" title="재생 / 일시정지">▶</button>
+    <div class="seg" id="speedSeg" title="1초에 흐르는 시간">
+      <button data-s="1">1분/초</button><button data-s="5" class="on">5분/초</button><button data-s="15">15분/초</button>
+    </div>
+    <button class="btn ghost" id="btnKim" title="전날 예약을 차례로 배차하다가 김순자 할머니 차례에서 수동 승인으로 전환">📌 김순자 예약 장면</button>
+    <label class="switch" title="끄면 호출마다 관제사가 배차안을 승인">
+      <input type="checkbox" id="autoApprove" checked><span class="track"></span><span class="lbl">자동 승인</span>
+    </label>
+    <button class="btn ghost" id="btnReset" title="06:00으로 처음부터">↺</button>
+  </div>
+
+  <nav class="tabs">
+    <button class="tab on" data-tab="ops">관제</button>
+    <button class="tab" data-tab="sql">SQL 콘솔</button>
+    <button class="tab" data-tab="schema">데이터 구조</button>
+  </nav>
+</header>
+
+<!-- 관제 탭 -->
+<main id="tab-ops" class="ops">
+  <section class="map-wrap">
+    <div id="map"></div>
+    <div class="legend">
+      <span><i class="lg-stop"></i>가상 정류장 50</span>
+      <span><i class="lg-hub"></i>환승 거점</span>
+      <span><i class="lg-wait"></i>탑승 예정</span>
+      <span><i class="lg-route"></i>운행 계획</span>
+    </div>
+    <div class="map-toast" id="mapToast"></div>
+  </section>
+
+  <aside class="side">
+    <div class="panel" id="approvalPanel">
+      <div class="panel-h"><span>배차 승인</span><span class="pill" id="approvalState">대기 없음</span></div>
+      <div id="approvalBody" class="approval-empty">
+        자동 승인이 켜져 있어요. 끄면 호출이 들어올 때마다 여기서 배차안을 비교하고 승인해요.
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-h"><span>차량</span><span class="muted" id="fleetSum"></span></div>
+      <div id="fleet"></div>
+    </div>
+
+    <div class="panel grow">
+      <div class="panel-h"><span>알람 · 기록</span><span class="pill red" id="alarmCount" hidden>0</span></div>
+      <ul id="feed" class="feed"></ul>
+    </div>
+  </aside>
+
+  <section class="kpis">
+    <div class="kpi" data-sql="done"><div class="k-l">완료한 이동</div><div class="k-v" id="kDone">0</div><div class="k-s">하차 기준</div></div>
+    <div class="kpi" data-sql="shared"><div class="k-l">합승률</div><div class="k-v" id="kShared">–</div><div class="k-s">다른 승객과 같이 탄 비율</div></div>
+    <div class="kpi" data-sql="ride"><div class="k-l">평균 승차 시간</div><div class="k-v" id="kRide">–</div><div class="k-s">탑승 → 하차</div></div>
+    <div class="kpi" data-sql="reject"><div class="k-l">거절 · 버스 안내</div><div class="k-v" id="kReject">0</div><div class="k-s" id="kRejectSub">DRT로 못 받은 호출</div></div>
+    <div class="kpi"><div class="k-l">운행 거리</div><div class="k-v" id="kKm">0</div><div class="k-s">차량 합계 km</div></div>
+    <div class="kpi chart-kpi" data-sql="hourly">
+      <div class="k-l">시간대별 완료 <span class="muted">(SQL GROUP BY)</span></div>
+      <svg id="hourChart" viewBox="0 0 360 70" preserveAspectRatio="none"></svg>
+    </div>
+  </section>
+</main>
+
+<!-- SQL 탭 -->
+<main id="tab-sql" class="sqltab" hidden>
+  <aside class="presets">
+    <div class="panel-h"><span>예시 쿼리</span></div>
+    <div id="presetList"></div>
+    <div class="hint">
+      <b>hm(분)</b> 함수로 분을 "13:40"처럼 볼 수 있어요.<br>
+      운행 기록(dispatch_log, alarms)은 관제 탭에서 시간이 흐를수록 쌓여요.
+    </div>
+  </aside>
+  <section class="sql-main">
+    <textarea id="sqlInput" spellcheck="false"></textarea>
+    <div class="sql-bar">
+      <button class="btn primary" id="btnRun">실행 ⌘↵</button>
+      <span class="muted" id="sqlInfo"></span>
+      <span class="spacer"></span>
+      <button class="btn ghost" id="btnDownload">⬇ 지금 DB 다운로드 (.db)</button>
+    </div>
+    <div class="sql-result" id="sqlResult"></div>
+  </section>
+</main>
+
+<!-- 데이터 구조 탭 -->
+<main id="tab-schema" class="schematab" hidden>
+  <div class="schema-grid" id="schemaGrid"></div>
+</main>
+
+<div class="loading" id="loading"><div class="spin"></div><div>데이터베이스 여는 중…</div></div>
+
+<script src="lib/leaflet/leaflet.js"></script>
+<script src="lib/sqljs/sql-wasm.js"></script>
+<script src="js/engine.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
