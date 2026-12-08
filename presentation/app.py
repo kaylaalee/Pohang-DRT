@@ -43,7 +43,7 @@ def get_data():
             continue
         seen.add(frozenset([a, b]))
         roads.append({"path": v})
-    return conns, names, db["stops"].set_index("stop_id"), roads
+    return conns, names, db["stops_all"], roads
 
 
 conns, NAMES, STOPS, ROADS = get_data()
@@ -78,7 +78,7 @@ plans = [trip.day_plan(conns, v, t0, stay, jang) for v in trip.VILLAGES]
 ok = [p for p in plans if p["ok"] and p["back"]]
 no_go = sum(not p["ok"] for p in plans)
 no_back = sum(p["ok"] and not p["back"] for p in plans)
-wait = lambda p: sum(b - a for a, b, k, _ in trip.segments(p, t0) if k in ("집에서 대기", "환승 대기"))
+wait = lambda p: sum(b - a for a, b, k, _ in trip.segments(p, t0) if k in ("집에서 대기", "환승 대기"))  # noqa: E731
 m1, m2, m3, m4 = st.columns(4)
 m1.metric(f"귀가까지 평균 (돌아올 수 있는 {len(ok)}곳)", dur(sum(p["home"] - t0 for p in ok) / len(ok)) if ok else "—")
 m2.metric("그중 버스 기다리는 시간", dur(sum(map(wait, ok)) / len(ok)) if ok else "—")
@@ -93,18 +93,19 @@ T0, T1 = 300, 1440
 order = list(trip.VILLAGES)
 X = lambda m: (min(max(m, T0), T1) - T0) / (T1 - T0) * 100
 STYLE = {"집에서 대기": "background:#E6E0D3;top:8px;height:8px;border-radius:4px",
+         "걷기": "background:#9AA3A9;top:5px;height:12px",
          "버스": f"background:{INK}", "환승 대기": f"background:{ORANGE}", "시내 볼일": f"background:{BLUE}",
          "귀가 불가": f"background:repeating-linear-gradient(135deg,{ORANGE} 0 6px,transparent 6px 12px);opacity:.75"}
 legend = "".join(f'<span style="margin-right:18px"><i style="display:inline-block;width:22px;height:12px;'
                  f'border-radius:3px;vertical-align:-1px;margin-right:6px;{STYLE[k].split(";top")[0]}"></i>{lab}</span>'
-                 for k, lab in [("집에서 대기", "집에서 버스 기다림"), ("버스", "버스 타는 중"), ("환승 대기", "정류장·시내에서 대기"),
+                 for k, lab in [("집에서 대기", "집에서 버스 기다림"), ("걷기", "정류장까지 걷기"), ("버스", "버스 타는 중"), ("환승 대기", "정류장·시내에서 대기"),
                                 ("시내 볼일", "시내 볼일"), ("귀가 불가", "그날 버스로 귀가 불가")])
 ticks = "".join(f'<span style="position:absolute;left:{X(h * 60)}%;transform:translateX(-50%)">{h}시</span>'
                 for h in range(6, 24, 2))
 grid = "".join(f'<div style="position:absolute;top:0;bottom:0;left:{X(h * 60)}%;width:1px;background:#E8E2D6"></div>'
                for h in range(6, 25))
 html = [f'<div style="font-size:14px;color:#5A656D;margin-bottom:10px">{legend}</div>',
-        '<div style="display:grid;grid-template-columns:70px 1fr 190px;gap:10px;color:#5A656D;font-size:13px">'
+        '<div style="display:grid;grid-template-columns:70px 1fr 220px;gap:10px;color:#5A656D;font-size:13px">'
         f'<span></span><div style="position:relative;height:20px">{ticks}</div><span style="text-align:right">귀가</span></div>']
 for p in plans:
     segs = trip.segments(p, t0) if p["ok"] else [(t0, T1, "귀가 불가", "오늘 시내행 버스 없음")]
@@ -113,10 +114,11 @@ for p in plans:
     if not p["ok"]:
         right_txt = f'<b style="color:{ORANGE}">시내행 없음</b>'
     elif not p["back"]:
-        right_txt = f'시내 {hm(p["go"]["arr"])}<br><b style="color:{ORANGE}">귀가 불가</b>'
+        ia = f' <span style="color:#5A656D;font-weight:400">(입암 {hm(p["ia"])}까지만)</span>' if p.get("ia") else ""
+        right_txt = f'시내 {hm(p["go"]["arr"])}<br><b style="color:{ORANGE}">귀가 불가</b>{ia}'
     else:
         right_txt = f'시내 {hm(p["go"]["arr"])}<br>귀가 <b>{hm(p["home"])}</b>'
-    html.append('<div style="display:grid;grid-template-columns:70px 1fr 190px;gap:10px;align-items:center;height:50px">'
+    html.append('<div style="display:grid;grid-template-columns:70px 1fr 220px;gap:10px;align-items:center;height:50px">'
                 f'<b style="font-size:17px">{p["village"]}</b>'
                 f'<div style="position:relative;height:22px">{grid}{bars}'
                 f'<div style="position:absolute;top:-6px;bottom:-6px;left:{X(t0)}%;width:2px;background:{ORANGE}"></div></div>'
@@ -138,8 +140,8 @@ def sev(p):
 
 with right:
     sel = st.selectbox("마을 자세히 보기", order, index=order.index("석계"))
-    pts = pd.DataFrame([dict(name=p["village"], lon=STOPS.lon[trip.VILLAGES[p["village"]]],
-                             lat=STOPS.lat[trip.VILLAGES[p["village"]]], color=SEV[sev(p)][1] + [235],
+    pts = pd.DataFrame([dict(name=p["village"], lon=STOPS.lon[trip.VILLAGES[p["village"]][0][0]],
+                             lat=STOPS.lat[trip.VILLAGES[p["village"]][0][0]], color=SEV[sev(p)][1] + [235],
                              r=650 if p["village"] == sel else 420,
                              off=OFFSET.get(p["village"], [0, -18]),
                              tip=f"{p['village']}: " + ("못 감" if not p["ok"] else "귀가 불가" if not p["back"] else f"귀가 {hm(p['home'])}"))
@@ -175,16 +177,26 @@ with right:
                     steps.append((hm(cur), f"{NAMES[g['frm']] + '에서' if i else first} {dur(g['dep'] - cur)} 대기"))
                 steps.append((hm(g["dep"]), f"{NAMES[g['frm']]} → **{g['line']}** 탑승"))
                 cur = g["arr"]
+        if p["go"]["walk"]:
+            d0 = p["go"]["legs"][0]["dep"] - p["go"]["walk"]
+            if d0 > cur:
+                steps.append((hm(cur), f"집에서 {dur(d0 - cur)} 대기"))
+            steps.append((hm(d0), f"{NAMES[p['go']['stop']]}까지 걷기 ({dur(p['go']['walk'])})"))
+            cur = p["go"]["legs"][0]["dep"]
         ride(p["go"]["legs"], "집에서")
         steps += [(hm(p["go"]["arr"]), "포항 시내 도착"), (hm(p["go"]["arr"]), f":blue[**볼일 {dur(stay)}**]")]
         cur = p["free"]
         if p["back"]:
             ride(p["back"]["legs"], "시내에서")
+            if p["back"]["walk"]:
+                steps.append((hm(cur), f"{NAMES[p['back']['stop']]}에서 집까지 걷기 ({dur(p['back']['walk'])})"))
             steps.append((hm(p["home"]), f"**{sel} 도착** (지금부터 {dur(p['home'] - t0)})"))
         else:
-            steps.append((hm(p["free"]), ":orange[**돌아오는 버스가 끊겼다**]"))
+            steps.append((hm(p["free"]), ":orange[**마을로 돌아오는 버스가 끊겼다**]"))
+            if p.get("ia"):
+                steps.append((hm(p["ia"]), f"막차로 입암까지는 올 수 있다 (거기서 {sel}까지 가는 버스 없음)"))
         st.markdown("\n".join(f"- `{a}` {b}" for a, b in steps))
 
 st.caption("평일 기준(장날을 켜면 장날 추가편 포함). 2026.1.1 시행 기계지선·죽장 희망버스 시간표. 버스끼리는 같은 시각이면 바로 갈아탄다고 가정"
            "(실제보다 유리). 770번 기계→시내 30분, 700번은 기계↔시내 05:50~22:30 30분 간격·40분 소요로 가정. "
-           "희망버스 입암 귀환 시각 일부 추정. 상옥·하옥(청하 생활권, 580번) 제외. DRT 없이 지금 버스만으로 계산.")
+           "희망버스 입암 귀환 시각 일부 추정. 770번·마을버스는 TAGO 노선 정류소 목록의 중간 정류장에도 선다고 보고 시각은 거리로 추정. 희망버스는 시간표에 적힌 정류장만(희망② 17:20편 CALL 포함). 감곡은 감곡입구(국도변)까지 걸어서 30분도 고려. 상옥·하옥(청하 생활권, 580번) 제외. DRT 없이 지금 버스만으로 계산.")
