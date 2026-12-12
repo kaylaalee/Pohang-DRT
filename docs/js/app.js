@@ -14,7 +14,7 @@
   const SQL = await initSqlJs({ locateFile: (f) => `lib/sqljs/${f}` });
   let db;
   try {
-    const buf = await (await fetch("drt.db")).arrayBuffer();
+    const buf = await (await fetch("drt.db?v=9", { cache: "no-store" })).arrayBuffer();
     db = new SQL.Database(new Uint8Array(buf));
   } catch (e) {
     $("#loading").innerHTML = `<div style="max-width:520px;line-height:1.8">drt.db 로드 실패<br>
@@ -902,7 +902,11 @@
     t0: 0, timer: null, wait: null, rec: null, listening: false, wasPlaying: false, nPhone: 0, phoneIds: [] };
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   let micOn = !!SR, koVoice = null;
-  const pickVoice = () => { koVoice = (speechSynthesis.getVoices() || []).find((v) => /^ko/i.test(v.lang)) || null; };
+  // 기본 한국어 여성 목소리(맥 '유나')로 고정. 없으면 첫 번째 한국어 목소리
+  function pickVoice() {
+    const ko = (speechSynthesis.getVoices() || []).filter((v) => /^ko/i.test(v.lang));
+    koVoice = ko.find((v) => /^(yuna|유나)$/i.test(v.name.trim())) || ko.find((v) => /yuna|유나/i.test(v.name)) || ko[0] || null;
+  }
   if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
 
   $("#phCaller").innerHTML = residents.map((r) =>
