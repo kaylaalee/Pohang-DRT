@@ -44,6 +44,7 @@
     <span class="tb-stat">정비 <b id="cntDown">0</b></span>
     <span class="tb-sep"></span>
     <span class="tb-stat">호출 처리 <b id="cntCalls">0</b></span>
+    <span class="tb-stat" id="cntCh"></span>
     <span class="tb-alarm" id="alarmCount">미처리 알람 0</span>
   </div>
 
@@ -53,9 +54,12 @@
       <span><i class="lg-stop"></i>가상 정류장</span>
       <span><i class="lg-hub"></i>환승 거점</span>
       <span><i class="lg-wait"></i>탑승 예정</span>
-      <span><i class="lg-route"></i>운행 계획</span>
+      <span><i class="lg-trail"></i>지나온 길</span>
+      <span><i class="lg-route"></i>운행 계획 (선택 차량)</span>
+      <span><i class="lg-risk"></i>주의 구간</span>
     </div>
     <div class="incident" id="incident" hidden></div>
+    <div class="vpanel" id="vpanel" hidden></div>
     <div class="notice" id="notice"></div>
   </section>
 
@@ -69,7 +73,8 @@
       <div id="fleet"></div>
     </div>
     <div class="panel grow">
-      <div class="panel-h"><span>이벤트 로그</span><span class="ph-meta" id="feedCount"></span></div>
+      <div class="panel-h"><span>이벤트 로그</span>
+        <div class="fchips" id="fchips"><button data-f="all" class="on">전체</button><button data-f="dispatch">배차</button><button data-f="board">승하차</button><button data-f="notify">알림</button><button data-f="alert">경고</button></div></div>
       <div class="feed-head"><span>시각</span><span>구분</span><span>내용</span></div>
       <ul id="feed" class="feed"></ul>
     </div>

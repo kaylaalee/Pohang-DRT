@@ -7,7 +7,7 @@
   const $ = (s) => document.querySelector(s);
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const hm = DRT.hm;
-  const VCOL = { "DRT-1": "#5aa2f7", "DRT-2": "#43c38c", "DRT-3": "#e2b440", "DRT-4": "#a78bfa", "DRT-5": "#f07fb4" };
+  const VCOL = { "DRT-1": "#2f7cf0", "DRT-2": "#1fa971", "DRT-3": "#8b5cf6", "DRT-4": "#a78bfa", "DRT-5": "#f07fb4" };
   const END = 23 * 60 + 30;
 
   // ---------------------------------------------------------------- DB 열기
@@ -55,6 +55,12 @@
   const bus = rows("SELECT trip_id AS trip, line, dir, hub, dep_min AS dep, arr_min AS arr FROM bus_trips");
   const calls = rows("SELECT * FROM calls ORDER BY rowid");   // 같은 시각 호출은 이 순서대로 처리
   const callMap = new Map(calls.map((c) => [c.call_id, c]));
+  // 호출 채널: 전날 예약 / 전화 / 앱. 실제 기록이 없어 고령 이용자가 많다는 가정으로 전화 70%를 배정
+  const hash01 = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; };
+  function channelOf(c, kind) {
+    if (kind === "go" && c.call_min <= DRT.P.DAY_START) return "예약";
+    return hash01(c.call_id + kind) < 0.7 ? "전화" : "앱";
+  }
   const net = new DRT.Network({ T, K, pts, bus });
 
   const pathStmt = db.prepare("SELECT path FROM travel_time WHERE from_id = ? AND to_id = ?");
@@ -105,9 +111,13 @@
       const req = s.leg.req, cid = callIdOf(req);
       if (s.kind === "P") {
         log({ t, call_id: cid, leg: legOf(req), event: "picked", vid: v.vid, pick: r1(t), onboard: info.onboard });
+        feed(t, "승차", "sys", `${esc(pname(req))} · ${v.vid} · ${esc(net.name(DRT.stopPoint(s)))} · 카드 태그 확인`);
       } else {
         log({ t, call_id: cid, leg: legOf(req), event: "dropped", vid: v.vid, pick: r1(info.pick), drop: r1(t),
           onboard: info.onboard, shared: info.shared ? 1 : 0 });
+        feed(t, "하차", "sys", `${esc(pname(req))} · ${v.vid} · ${esc(net.name(DRT.stopPoint(s)))}`);
+        if (req.kind === "go" && s.leg.bus)
+          feed(t, "알림", "sys", `환승 안내 → ${esc(pname(req))} · ${s.leg.bus.line}번 ${hm(s.leg.bus.dep)} ${esc(net.short(s.leg.to))} 출발`);
         if (req.kind === "emg") {
           run("UPDATE alarms SET resolved = 1 WHERE type = 'emergency' AND vehicle_id = ? AND resolved = 0", [v.vid]);
           v.emg = null;
@@ -119,24 +129,27 @@
     onEvent(job, plan, out) { logDecision(job, plan, out, plan ? 1 : null, "auto"); },
   };
 
-  let nCalls = 0;
+  let nCalls = 0, chCount = { 전화: 0, 앱: 0, 예약: 0 };
   function logDecision(job, plan, out, rank, mode) {
     const { req, call: c } = job, t = job.event.t;
-    const dir = req.kind === "go" ? "출발" : "귀가";
+    const ch = channelOf(c, req.kind);
+    const dir = `<span class="ch">${ch}</span>${req.kind === "go" ? "출발" : "귀가"}`;
     nCalls++;
+    if (!job.event.tries) chCount[ch]++;
     if (plan) {
       log({ t, call_id: c.call_id, leg: req.kind, event: "approved", vid: plan.vehicle.vid, rank,
         label: DRT.legLabel(net, plan.leg), score: r1(plan.score), pax: r1(plan.delta), veh: r1(plan.veh),
         pick: r1(plan.pick), drop: r1(plan.drop) });
-      if (mode === "auto") feed(t, "배차", "info", `${esc(c.name)} ${dir} → ${plan.vehicle.vid} · 탑승 ${hm(plan.pick)}`);
-      else feed(t, "승인", "info", `${esc(c.name)} ${dir} → ${plan.vehicle.vid} ${esc(DRT.legLabel(net, plan.leg))}${rank > 1 ? ` (${rank}순위안)` : ""}`, true);
+      if (mode === "auto") feed(t, "배차", "info", `${dir} ${esc(c.name)} → ${plan.vehicle.vid} · 탑승 ${hm(plan.pick)}`);
+      else feed(t, "승인", "info", `${dir} ${esc(c.name)} → ${plan.vehicle.vid} ${esc(DRT.legLabel(net, plan.leg))}${rank > 1 ? ` (${rank}순위안)` : ""}`, true);
+      feed(t, "알림", "sys", `${ch === "전화" ? "ARS 회신" : "문자 발송"} → ${esc(c.name)} · ${hm(plan.pick)} ${esc(net.name(plan.leg.frm))} 탑승 · ${plan.vehicle.vid}`);
     } else if (out === "retry") {
       log({ t, call_id: c.call_id, leg: req.kind, event: "retry" });
-      feed(t, "재시도", "warn", `${esc(c.name)} 귀가 배차 불가 → 30분 후 재호출`);
+      feed(t, "재시도", "warn", `${dir} ${esc(c.name)} 배차 불가 → 30분 후 재호출`);
     } else {
       const okBus = req.kind === "go" ? c.bus_ok_go : c.bus_ok_back;
       log({ t, call_id: c.call_id, leg: req.kind, event: okBus ? "bus" : "rejected" });
-      feed(t, "불가", "warn", `${esc(c.name)} ${dir} DRT 불가 → ${okBus ? "버스 안내" : "이동 수단 없음"}`);
+      feed(t, "불가", "warn", `${dir} ${esc(c.name)} DRT 불가 → ${okBus ? "버스 안내" : "이동 수단 없음"}`);
     }
   }
 
@@ -145,7 +158,7 @@
   L.control.zoom({ position: "topright" }).addTo(map);
   // CARTO 바탕 지도 무료 키 (carto.com/basemaps/apikey 에서 발급). 비어 있으면 "API KEY REQUIRED" 워터마크가 보임
   const CARTO_KEY = "cb1_5p5k_1_a6d48325a4a3555cb223472c";
-  L.tileLayer("https://basemaps.cartocdn.com/rastertiles/dark_all/{z}/{x}/{y}{r}.png" + (CARTO_KEY ? "?key=" + CARTO_KEY : ""), {
+  L.tileLayer("https://basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png" + (CARTO_KEY ? "?key=" + CARTO_KEY : ""), {
     maxZoom: 18,
     attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> &copy; <a href="https://carto.com/">CARTO</a>',
   }).addTo(map);
@@ -157,11 +170,11 @@
   // 도로 뼈대: 입암에서 각 정류장·기계까지 경로 (바탕 지도가 안 떠도 길이 보이게)
   const roadLayer = L.layerGroup().addTo(map);
   for (const p of allPts) if (p.stop_id !== "IA") {
-    L.polyline(getPath("IA", p.stop_id), { color: "#323840", weight: 3, opacity: 0.9, interactive: false }).addTo(roadLayer);
+    L.polyline(getPath("IA", p.stop_id), { color: "#5b6573", weight: 2, opacity: 0.22, interactive: false }).addTo(roadLayer);
   }
   for (const p of allPts) {
     if (p.kind === "stop") {
-      L.circleMarker([p.lat, p.lon], { radius: 3.5, color: "#0d0f11", weight: 1, fillColor: "#8a929b", fillOpacity: 1 })
+      L.circleMarker([p.lat, p.lon], { radius: 4, color: "#ffffff", weight: 1.5, fillColor: "#4b5563", fillOpacity: 1 })
         .bindTooltip(`${esc(p.name)} (${p.stop_id}) · 고령 ${Math.round(p.elderly || 0)}명 · 평균 도보 ${Math.round(p.avg_walk_m || 0)}m`)
         .addTo(map);
     } else {
@@ -172,12 +185,17 @@
         html: `<div class="hub-label">${p.stop_id === "IA" ? "입암" : "기계환승센터"}</div>` }) }).addTo(map);
     }
   }
+  // 주의 구간: 입암 ↔ 기계 국도 (제한 60km/h)
+  L.polyline(getPath("IA", "GG"), { color: "#e08a00", weight: 10, opacity: 0.3 })
+    .bindTooltip("주의 구간 · 국도 (제한 60km/h, 교차로·대형차 혼재)", { sticky: true }).addTo(map);
+  const trailLayer = L.layerGroup().addTo(map);
   const routeLayer = L.layerGroup().addTo(map);
   const waitLayer = L.layerGroup().addTo(map);
   const previewLayer = L.layerGroup().addTo(map);
   const vMarkers = new Map();
 
   function vehLatLng(v) {
+    if (v.held) return v.held.ll;
     if (!v.active) return [pts[v.loc].lat, pts[v.loc].lon];
     const w = DRT.whereIs(net, v, now);
     if (w.from === w.to || w.frac <= 0) return [pts[w.from].lat, pts[w.from].lon];
@@ -191,16 +209,56 @@
   }
   function vehIconHtml(v) {
     const n = v.vid.split("-")[1];
-    const cls = [!v.active ? "broken" : v.emg ? "emg" : "", inc && inc.v === v ? "alert" : ""].join(" ");
+    const cls = [v.held ? "held" : !v.active ? "broken" : v.emg ? "emg" : "", inc && inc.v === v ? "alert" : ""].join(" ");
     return `<div class="veh ${cls}" style="background:${VCOL[v.vid]}">${n}<span class="occ">${v.onboard.size}/${DRT.P.CAP}</span></div>`;
+  }
+  // 지나온 길: 승객이 타 있는 운행 동안만 차량 색으로 표시, 모두 내리면 지움
+  const trailLines = new Map();
+  function partialPath(path, f) {
+    if (path.length < 2 || f <= 0) return [];
+    const L0 = path.cum[path.length - 1] * Math.min(1, f), out = [path[0]];
+    for (let i = 1; i < path.length; i++) {
+      if (path.cum[i] <= L0) { out.push(path[i]); continue; }
+      const g = (L0 - path.cum[i - 1]) / ((path.cum[i] - path.cum[i - 1]) || 1e-9);
+      out.push([path[i - 1][0] + g * (path[i][0] - path[i - 1][0]), path[i - 1][1] + g * (path[i][1] - path[i - 1][1])]);
+      break;
+    }
+    return out;
+  }
+  function updateTrail(v) {
+    // 승객이 타 있는 동안만 (첫 승차 → 마지막 하차). 빈 차로 이동할 때는 표시하지 않음
+    const inService = (v.active || v.held) && v.onboard.size > 0;
+    if (!inService) { v.trail = null; v.trailLL = null; }
+    else {
+      if (!v.trail) { v.trail = [v.loc]; v.trailLL = []; }
+      if (v.trail[v.trail.length - 1] !== v.loc) {
+        const a = v.trail[v.trail.length - 1];
+        v.trail.push(v.loc);
+        v.trailLL = v.trailLL.concat(getPath(a, v.loc));
+      }
+    }
+    let line = trailLines.get(v.vid);
+    if (!v.trail) { if (line) line.setLatLngs([]); return; }
+    let ll = v.trailLL;
+    if (!v.held) {
+      const w = DRT.whereIs(net, v, now);
+      if (w.frac > 0 && w.from === v.loc && w.from !== w.to) ll = ll.concat(partialPath(getPath(w.from, w.to), w.frac));
+    } else ll = ll.concat([v.held.ll]);
+    if (!line) {
+      line = L.polyline([], { color: VCOL[v.vid], weight: 4.5, opacity: 0.9, interactive: false }).addTo(trailLayer);
+      trailLines.set(v.vid, line);
+    }
+    line.setLatLngs(ll.length > 1 ? ll : []);
   }
   function drawVehicles() {
     for (const v of sim.fleet) {
+      updateTrail(v);
       let m = vMarkers.get(v.vid);
       const html = vehIconHtml(v);
       if (!m) {
         m = L.marker(vehLatLng(v), { zIndexOffset: 1000, icon: L.divIcon({ className: "", iconSize: [30, 30], iconAnchor: [15, 15], html }) })
           .bindTooltip(v.vid, { direction: "top", offset: [0, -14] }).addTo(map);
+        m.on("click", () => selectVehicle(v.vid));
         m._html = html;
         vMarkers.set(v.vid, m);
       }
@@ -211,9 +269,11 @@
   function drawRoutesAndWaits() {
     routeLayer.clearLayers(); waitLayer.clearLayers();
     for (const v of sim.fleet) {
-      if (!v.active || !v.route.length) continue;
-      const ll = routeLatLngs(v, v.route);
-      if (ll.length > 1) L.polyline(ll, { color: VCOL[v.vid], weight: 2.5, opacity: 0.6, dashArray: "5 6" }).addTo(routeLayer);
+      if ((!v.active && !v.held) || !v.route.length) continue;
+      if (v.vid === selVid) {
+        const ll = routeLatLngs(v, v.route);
+        if (ll.length > 1) L.polyline(ll, { color: VCOL[v.vid], weight: 2.5, opacity: 0.85, dashArray: "6 7" }).addTo(routeLayer);
+      }
       v.route.forEach((s, i) => {
         if (s.kind !== "P" || v.times[i] - now > 60) return;
         const p = pts[s.leg.frm];
@@ -225,6 +285,7 @@
 
   // ---------------------------------------------------------------- 차량 현황
   function vStatus(v) {
+    if (v.held) return ["hold", "원격 정지"];
     if (!v.active) return v.repairReady ? ["repair", "정비 완료"] : ["broken", "고장 · 정비 중"];
     if (v.emg) return ["emg", "응급 이송"];
     if (v.repos && now < v.repos.t1) return ["back", "입암 복귀"];
@@ -249,24 +310,28 @@
         row = fleetRows[v.vid] = { el, info: el.querySelector(".vinfo"), btns: el.querySelector(".vbtns"), infoHtml: "", btnKey: null };
       }
       const [cls, txt] = vStatus(v);
-      if (!v.active) nDown++; else if (cls === "idle") nIdle++; else nRun++;
+      if (!v.active && !v.held) nDown++; else if (cls === "idle") nIdle++; else nRun++;
       let next = `<span class="dim">배정 운행 없음</span>`;
       if (v.route.length) {
         const s = v.route[0];
         next = `다음 <span class="mono">${hm(v.times[0])}</span> ${esc(net.name(DRT.stopPoint(s)))} ${s.kind === "P" ? "승차" : "하차"} · ${esc(pname(s.leg.req))}`;
       }
-      if (!v.active) next = v.repairReady ? "정비 완료 · 운행 복귀 승인 대기"
+      if (v.held) next = `${esc(net.name(v.held.near))} 부근 원격 정지 · ${Math.round(now - v.held.t0)}분 경과`;
+      else if (!v.active) next = v.repairReady ? "정비 완료 · 운행 복귀 승인 대기"
         : `${esc(net.name(v.loc))} 부근 정차 · 정비 완료 예정 <span class="mono">${hm(v.repairAt)}</span>`;
       const infoHtml = `<div class="v1"><span class="vid"><i class="vchip" style="background:${VCOL[v.vid]}"></i>${v.vid}</span>
           <span class="vst ${cls}"><i></i>${txt}</span>
           <span class="vmeta">승객 ${v.onboard.size}/${DRT.P.CAP} · ${v.km.toFixed(0)}km</span></div>
           <div class="v2">${next}</div>`;
       if (infoHtml !== row.infoHtml) { row.info.innerHTML = infoHtml; row.infoHtml = infoHtml; }
+      row.el.classList.toggle("sel", selVid === v.vid);
       const hot = inc && inc.v === v ? inc.type : "";
-      const btnKey = `${v.active}|${hot}|${!!v.repairReady}`;
+      const btnKey = `${v.active}|${hot}|${!!v.repairReady}|${!!v.held}`;
       if (btnKey !== row.btnKey) {
         row.el.classList.toggle("hot", !!hot);
-        row.btns.innerHTML = v.active
+        row.btns.innerHTML = v.held
+          ? `<button class="tbtn sm primary" data-act="resume" data-vid="${v.vid}">운행 재개</button>`
+          : v.active
           ? `<button class="tbtn sm ${hot === "emergency" ? "crit" : ""}" data-act="emg" data-vid="${v.vid}" ${hot === "emergency" ? "" : "disabled"}>응급 대응</button>
              <button class="tbtn sm ${hot === "breakdown" ? "crit" : ""}" data-act="brk" data-vid="${v.vid}" ${hot === "breakdown" ? "" : "disabled"}>고장 처리</button>`
           : `<button class="tbtn sm ${v.repairReady ? "primary" : ""}" data-act="fix" data-vid="${v.vid}" ${v.repairReady ? "" : "disabled"}>운행 복귀</button>`;
@@ -278,20 +343,41 @@
   }
   $("#fleet").addEventListener("click", (e) => {
     const b = e.target.closest("button[data-act]");
-    if (!b || b.disabled) return;
+    if (!b) {
+      const row = Object.entries(fleetRows).find(([, r]) => r.el.contains(e.target));
+      if (row) selectVehicle(row[0]);
+      return;
+    }
+    if (b.disabled) return;
     const v = sim.fleet.find((x) => x.vid === b.dataset.vid);
     if (b.dataset.act === "fix") repair(v);
+    else if (b.dataset.act === "resume") resumeVehicle(v);
     else resolveIncident();
     refreshSlow();
   });
 
   // ---------------------------------------------------------------- 이벤트 로그 · 알림
+  const CAT = { 배차: "dispatch", 승인: "dispatch", 불가: "dispatch", 재시도: "dispatch", 재배차: "dispatch", 구조: "dispatch",
+    승차: "board", 하차: "board", 알림: "notify" };
   const feedItems = [];
+  let feedFilter = "all", feedDirty = false;
   function feed(t, label, kind, text, hi) {
-    feedItems.unshift(`<li class="${hi || kind === "crit" ? "hi" : ""}"><span class="t">${hm(t)}</span><span class="ft ${kind}">${label}</span><span>${text}</span></li>`);
-    if (feedItems.length > 120) feedItems.pop();
-    $("#feed").innerHTML = feedItems.join("");
+    const cat = CAT[label] || (label === "시스템" ? "sys" : "alert");
+    feedItems.unshift({ cat, html: `<li class="${hi || kind === "crit" ? "hi" : ""}"><span class="t">${hm(t)}</span><span class="ft ${kind}">${label}</span><span>${text}</span></li>` });
+    if (feedItems.length > 400) feedItems.pop();
+    feedDirty = true;
   }
+  function drawFeed() {
+    if (!feedDirty) return;
+    feedDirty = false;
+    $("#feed").innerHTML = feedItems.filter((x) => feedFilter === "all" || x.cat === feedFilter).slice(0, 150).map((x) => x.html).join("");
+  }
+  $("#fchips").onclick = (e) => {
+    const b = e.target.closest("button"); if (!b) return;
+    feedFilter = b.dataset.f; feedDirty = true;
+    document.querySelectorAll("#fchips button").forEach((x) => x.classList.toggle("on", x === b));
+    drawFeed();
+  };
   let noticeTimer;
   function notice(msg) {
     const el = $("#notice");
@@ -324,7 +410,7 @@
     $("#approvalBody").className = "";
     $("#approvalBody").innerHTML = `
       <div class="call-h">${esc(c.name)} <span class="cid">${esc(c.call_id)} · ${esc(c.village)}</span>
-        <span style="margin-left:auto" class="tag">${when}</span><span class="tag">${r.kind === "go" ? "출발" : "귀가"}</span></div>
+        <span style="margin-left:auto" class="tag">${channelOf(c, r.kind)}</span><span class="tag">${when}</span><span class="tag">${r.kind === "go" ? "출발" : "귀가"}</span></div>
       <div class="call-sub">${sub}</div>
       <div class="opts">${items}</div>
       <div class="ap-foot"><span>후보 ${job.plans.length}건 · score = Δ승객 + ${DRT.P.LAMBDA}·Δ차량</span>
@@ -541,6 +627,131 @@
     $("#alarmCount").classList.toggle("on", !!inc);
   }
 
+  // ---------------------------------------------------------------- 차량 상태 (텔레메트리, 시뮬레이션 값)
+  // 실제 센서가 없어서 주행 기록으로 만든 값: 속도 = 구간 거리/시간, 배터리 = 주행 km 소모 + 입암 대기 중 충전
+  const SOC_PER_KM = 0.2, CHG_PER_MIN = 1.0, LOW_SOC = 20;
+  const LAT_PLAN = [{ t: 11 * 60 + 20, dur: 4 }, { t: 17 * 60 + 5, dur: 3 }];
+  let latEvents = [];
+  const vh = (v) => hash01(v.vid) * 10;
+  function legNow(v) {
+    const w = DRT.whereIs(net, v, now);
+    return w.frac > 0 && w.frac < 1 && w.from !== w.to ? w : null;
+  }
+  const onRisk = (w) => !!w && (w.from === "GG" || w.to === "GG");
+  function speedOf(v) {
+    if (!v.active || v.held) return 0;
+    const w = legNow(v);
+    if (!w) return 0;
+    const base = (K[w.from][w.to] / Math.max(T[w.from][w.to], 0.1)) * 60;
+    return Math.max(5, Math.round(base + Math.sin(now * 1.7 + vh(v)) * 3));
+  }
+  function latencyOf(v) {
+    if (v.latSpike && now < v.latSpike.t1) return Math.round(380 + Math.sin(now * 5) * 40);
+    return Math.round(38 + 16 * (0.5 + 0.5 * Math.sin(now * 0.9 + vh(v))) + (onRisk(legNow(v)) ? 28 : 0));
+  }
+  function updateTelemetry() {
+    for (const v of sim.fleet) {
+      const dkm = v.km - v.lastKm, dt = Math.max(0, now - v.lastT);
+      v.lastKm = v.km; v.lastT = now;
+      v.soc -= dkm * SOC_PER_KM;
+      const parked = v.active && !v.held && !v.route.length && v.loc === "IA" && !(v.repos && now < v.repos.t1);
+      if (parked) v.soc += dt * CHG_PER_MIN;
+      v.soc = Math.min(100, Math.max(5, v.soc));
+      if (v.soc < LOW_SOC && !v.lowBat) { v.lowBat = true; feed(now, "경고", "warn", `${v.vid} 배터리 ${Math.round(v.soc)}% · 운행 후 입암 충전 필요`, true); }
+      if (v.soc > 60) v.lowBat = false;
+      if (v.latSpike && now >= v.latSpike.t1) { v.latSpike = null; feed(now, "통신", "ok", `${v.vid} 통신 정상 복구 · ${latencyOf(v)}ms`); }
+    }
+    while (latEvents.length && now >= latEvents[0].t) {
+      const e = latEvents[0];
+      const v = sim.fleet.find((x) => x.active && !x.held && legNow(x));
+      if (!v) { e.t = now + 1; if (e.t > END) latEvents.shift(); break; }
+      latEvents.shift();
+      v.latSpike = { t0: now, t1: now + e.dur };
+      feed(now, "통신", "warn", `${v.vid} 통신 지연 ${latencyOf(v)}ms · 원격 감시 영상 품질 저하 (기준 200ms)`, true);
+    }
+  }
+
+  // ---------------------------------------------------------------- 원격 개입
+  function holdVehicle(v) {
+    if (!v.active || v.held) return;
+    const ll = vehLatLng(v), w = DRT.whereIs(net, v, now);
+    v.held = { t0: now, ll, near: w.frac > 0.5 ? w.to : w.from };
+    v.active = false;
+    feed(now, "원격", "warn", `${v.vid} 원격 정지 지시 · ${esc(net.name(v.held.near))} 부근 갓길 정차 · 승객 ${v.onboard.size}명`, true);
+  }
+  function resumeVehicle(v) {
+    if (!v.held) return;
+    const dt = now - v.held.t0;
+    v.times = v.times.map((x) => x + dt); v.t += dt;
+    if (v.repos) { v.repos.t0 += dt; v.repos.t1 += dt; }
+    v.held = null; v.active = true;
+    feed(now, "원격", "info", `${v.vid} 운행 재개 · 이후 일정 ${Math.round(dt)}분 지연`, true);
+  }
+
+  // ---------------------------------------------------------------- 차량 상세
+  let selVid = null, vpKey = "";
+  function selectVehicle(vid) {
+    selVid = vid; vpKey = "";
+    const v = sim.fleet.find((x) => x.vid === vid);
+    $("#vpanel").hidden = false;
+    $("#vpanel").innerHTML = `
+      <div class="vp-h"><i class="vchip" style="background:${VCOL[vid]}"></i><span class="mono">${vid}</span>
+        <span class="vst" id="vpSt"><i></i></span><button class="vp-x" data-vp="close" title="닫기">×</button></div>
+      <table>
+        <tr><td>운행 모드</td><td id="vpMode"></td></tr>
+        <tr><td>속도</td><td class="mono" id="vpSpd"></td></tr>
+        <tr><td>배터리</td><td><span class="soc"><i id="vpSocBar"></i></span><span class="mono" id="vpSoc"></span></td></tr>
+        <tr><td>통신 지연</td><td class="mono" id="vpLat"></td></tr>
+        <tr><td>센서</td><td id="vpSen"></td></tr>
+        <tr><td>현재 구간</td><td id="vpLeg"></td></tr>
+        <tr><td>탑승객</td><td id="vpPax"></td></tr>
+        <tr><td>금일 주행</td><td class="mono" id="vpKm"></td></tr>
+      </table>
+      <div class="vp-f" id="vpF"></div>`;
+    map.panTo(vehLatLng(v));
+    drawDetail(); drawFleet(); drawRoutesAndWaits();
+  }
+  $("#vpanel").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-vp]"); if (!b) return;
+    const v = sim.fleet.find((x) => x.vid === selVid);
+    const a = b.dataset.vp;
+    if (a === "close") { selVid = null; $("#vpanel").hidden = true; drawFleet(); drawRoutesAndWaits(); return; }
+    if (a === "hold") holdVehicle(v);
+    if (a === "resume") resumeVehicle(v);
+    if (a === "center") map.setView(vehLatLng(v), 13);
+    refreshSlow();
+  });
+  function drawDetail() {
+    if (!selVid) return;
+    const v = sim.fleet.find((x) => x.vid === selVid);
+    if (!v) return;
+    const [cls, txt] = vStatus(v), w = legNow(v);
+    const st = $("#vpSt"); st.className = "vst " + cls; st.innerHTML = `<i></i>${txt}`;
+    const faulty = inc && inc.v === v && inc.type === "breakdown";
+    $("#vpMode").textContent = v.held ? "원격 정지 (관제 개입)" : !v.active ? "운행 중지 · 정비" : faulty ? "비상 정차 (시스템 감지)"
+      : onRisk(w) ? "자율주행 Lv.4 · 주의 구간" : "자율주행 Lv.4";
+    $("#vpSpd").textContent = `${faulty ? 0 : speedOf(v)} km/h`;
+    const soc = Math.round(v.soc);
+    $("#vpSoc").textContent = ` ${soc}%`;
+    const bar = $("#vpSocBar"); bar.style.width = soc + "%"; bar.className = soc < LOW_SOC ? "low" : "";
+    const lat = v.active || v.held ? latencyOf(v) : null;
+    $("#vpLat").textContent = lat == null ? "-" : `${lat} ms`;
+    $("#vpLat").className = "mono" + (lat > 200 ? " bad" : "");
+    $("#vpSen").textContent = faulty ? "구동계 이상 신호" : !v.active && !v.held ? "점검 중" : "라이다 · 카메라 · GNSS 정상";
+    $("#vpSen").className = faulty ? "bad" : "";
+    $("#vpLeg").textContent = w ? `${net.name(w.from)} → ${net.name(w.to)}` : `${net.name(v.held ? v.held.near : v.loc)} 정차`;
+    const pax = [...v.onboard.values()].map((o) => pname(o.leg.req));
+    $("#vpPax").textContent = pax.length ? pax.join(", ") : "없음";
+    $("#vpKm").textContent = `${v.km.toFixed(1)} km`;
+    const key = `${v.active}|${!!v.held}`;
+    if (key !== vpKey) {
+      vpKey = key;
+      $("#vpF").innerHTML = (v.held ? `<button class="tbtn primary" data-vp="resume">운행 재개</button>`
+        : v.active ? `<button class="tbtn" data-vp="hold">원격 정지</button>` : `<button class="tbtn" disabled>원격 정지</button>`)
+        + `<button class="tbtn" data-vp="center">위치로 이동</button>`;
+    }
+  }
+
   // ---------------------------------------------------------------- KPI (SQL)
   const KPI_SQL = {
     done: "SELECT COUNT(*) AS 완료\nFROM dispatch_log\nWHERE event = 'dropped';",
@@ -559,6 +770,7 @@
     $("#kRejectSub").textContent = `버스 안내 ${scalar("SELECT COUNT(*) FROM dispatch_log WHERE event = 'bus'")}`;
     $("#kKm").textContent = Math.round(sim.fleet.reduce((a, v) => a + v.km, 0)).toLocaleString();
     $("#cntCalls").textContent = nCalls;
+    $("#cntCh").textContent = `전화 ${chCount.전화} · 앱 ${chCount.앱} · 예약 ${chCount.예약}`;
     const hr = rows(KPI_SQL.hourly);
     const by = Object.fromEntries(hr.map((r) => [r["시"], r]));
     const H0 = 6, H1 = 23, W = 360, Hh = 56, bw = W / (H1 - H0 + 1);
@@ -625,7 +837,8 @@
     requestAnimationFrame(frame);
   }
   function refreshSlow() {
-    drawRoutesAndWaits(); drawFleet(); drawKpis();
+    updateTelemetry();
+    drawRoutesAndWaits(); drawFleet(); drawKpis(); drawDetail(); drawFeed();
     const st = $("#simState");
     if (inc) { st.textContent = inc.type === "emergency" ? "응급 대응 대기" : "고장 처리 대기"; st.className = "tb-state alert"; }
     else if (pending) { st.textContent = "배차 승인 대기"; st.className = "tb-state paused"; }
@@ -637,11 +850,15 @@
     run("DELETE FROM dispatch_log"); run("DELETE FROM alarms");
     run("DELETE FROM sqlite_sequence WHERE name IN ('dispatch_log', 'alarms')");
     sim = new DRT.Sim(net, calls, N_VEH, hooks);
-    now = DRT.P.DAY_START; nCalls = 0;
+    now = DRT.P.DAY_START; nCalls = 0; chCount = { 전화: 0, 앱: 0, 예약: 0 };
+    for (const v of sim.fleet) Object.assign(v, { soc: 100, lastKm: 0, lastT: now, held: null, lowBat: false, latSpike: null });
+    latEvents = LAT_PLAN.map((x) => ({ ...x }));
+    selVid = null; $("#vpanel").hidden = true;
     incQueue = INCIDENT_PLAN.map((x) => ({ ...x, t0: x.t })); inc = null; $("#incident").hidden = true;
     for (const m of vMarkers.values()) m.remove();
     vMarkers.clear();
-    feedItems.length = 0; $("#feed").innerHTML = "";
+    trailLayer.clearLayers(); trailLines.clear();
+    feedItems.length = 0; feedDirty = true; $("#feed").innerHTML = "";
     closeApproval(); setPlaying(false); refreshAlarmCount();
     const nGo = calls.filter((c) => c.want_go).length;
     feed(now, "시스템", "sys", `운행 개시 · 차량 ${N_VEH}대 입암 대기 · 금일 이용 예정 ${calls.length}명 (출발 호출 ${nGo}건)`);

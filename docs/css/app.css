@@ -66,8 +66,8 @@ kbd { font-family: var(--mono); font-size: 10.5px; opacity: .75; margin-left: 4p
 @keyframes flash { 50% { background: #8f2a2e; border-color: #8f2a2e; } }
 
 .map-wrap { position: relative; min-height: 0; border-right: 1px solid var(--line); }
-#map { position: absolute; inset: 0; background: #0d0f11; }
-.leaflet-container { background: #0d0f11; font: inherit; }
+#map { position: absolute; inset: 0; background: #ece9e2; }
+.leaflet-container { background: #ece9e2; font: inherit; }
 .leaflet-tooltip { background: var(--s2); color: var(--text); border: 1px solid var(--line2); border-radius: 2px; box-shadow: none; font-size: 12px; padding: 3px 7px; }
 .leaflet-tooltip-top:before { border-top-color: var(--line2); }
 .leaflet-control-attribution { background: rgba(15,17,19,.75) !important; color: var(--dim) !important; font-size: 10px; }
@@ -79,7 +79,7 @@ kbd { font-family: var(--mono); font-size: 10.5px; opacity: .75; margin-left: 4p
 .legend span { display: flex; align-items: center; gap: 6px; }
 .legend i { display: inline-block; }
 .lg-stop { width: 7px; height: 7px; border-radius: 50%; background: #8a929b; }
-.lg-hub { width: 9px; height: 9px; background: var(--text); }
+.lg-hub { width: 9px; height: 9px; background: var(--text); outline: 1px solid #000; }
 .lg-wait { width: 9px; height: 9px; border-radius: 50%; border: 2px solid var(--warn); }
 .lg-route { width: 18px; border-top: 2px dashed var(--accent); }
 .notice { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 600; background: var(--s2);
@@ -102,17 +102,17 @@ kbd { font-family: var(--mono); font-size: 10.5px; opacity: .75; margin-left: 4p
 .inc-f .tbtn.crit { flex: 1; }
 
 /* ── 지도 마커 */
-.hub-icon { width: 12px; height: 12px; background: var(--text); border: 2px solid #0d0f11; }
-.hub-label { color: var(--text); font-weight: 600; font-size: 11.5px; text-shadow: 0 0 3px #000, 0 0 3px #000; white-space: nowrap; }
-.veh { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #0d0f11;
-  border: 2px solid #0d0f11; font-size: 13px; position: relative; font-family: var(--mono); box-shadow: 0 0 0 1px rgba(255,255,255,.25); }
+.hub-icon { width: 13px; height: 13px; background: #1c1f23; border: 2px solid #fff; }
+.hub-label { color: #1c1f23; font-weight: 700; font-size: 12px; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; white-space: nowrap; }
+.veh { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; font-weight: 700; color: #fff;
+  border: 2px solid #fff; font-size: 13px; position: relative; font-family: var(--mono); box-shadow: 0 1px 4px rgba(0,0,0,.45); }
 .veh .occ { position: absolute; left: 24px; top: -8px; background: #0d0f11; color: var(--text); border: 1px solid var(--line2);
   font-size: 10px; padding: 0 4px; line-height: 14px; font-family: var(--mono); white-space: nowrap; }
 .veh.broken { background: #4a4f56 !important; color: var(--text); }
 .veh.emg { box-shadow: 0 0 0 3px var(--crit); }
 .veh.alert::after { content: ""; position: absolute; inset: -4px; border-radius: 50%; border: 3px solid var(--crit); animation: ring 1.1s ease-out infinite; }
 @keyframes ring { from { transform: scale(1); opacity: 1; } to { transform: scale(2.4); opacity: 0; } }
-.wait-dot { width: 10px; height: 10px; border-radius: 50%; background: #0d0f11; border: 2px solid var(--warn); }
+.wait-dot { width: 11px; height: 11px; border-radius: 50%; background: #fff; border: 3px solid #e08a00; }
 
 /* ── 오른쪽 패널 */
 .side { grid-row: 2 / span 2; grid-column: 2; display: flex; flex-direction: column; min-height: 0; background: var(--s1); }
@@ -230,8 +230,40 @@ table.res tr:hover td { background: var(--s1); }
 
 @media (max-width: 1360px) {
   .ops { grid-template-columns: 1fr 390px; }
-  .day, .conn, .tb-stat:nth-of-type(-n+3) { display: none; }
+  .day, .conn, .tb-stat:nth-of-type(-n+3), #cntCh { display: none; }
   .kpis { grid-template-columns: repeat(5, 1fr); }
   .kpi.chart { display: none; }
 }
 .dim { color: var(--dim); }
+
+/* 호출 채널 */
+.ch { display: inline-block; font-size: 10.5px; line-height: 15px; padding: 0 4px; margin-right: 5px; border: 1px solid var(--line2); color: var(--sub); vertical-align: 1px; }
+/* 이벤트 로그 필터 */
+.fchips { display: flex; }
+.fchips button { border: 1px solid var(--line2); background: none; height: 22px; padding: 0 8px; font-size: 11.5px; color: var(--sub); font-weight: 500; }
+.fchips button + button { border-left: 0; }
+.fchips button.on { background: var(--s3); color: var(--text); }
+/* 지도: 주의 구간 */
+.lg-risk { width: 18px; height: 6px; background: rgba(224,138,0,.6); }
+/* 차량 선택 */
+.vrow { cursor: pointer; }
+.vrow:hover { background: var(--s2); }
+.vrow.sel { background: var(--s2); box-shadow: inset 3px 0 0 var(--accent); }
+.vrow.hot.sel { box-shadow: inset 3px 0 0 var(--crit); }
+.vst.hold i { background: var(--warn); } .vst.hold { color: #e8bd6a; }
+/* 차량 상세 패널 */
+.vpanel { position: absolute; right: 10px; bottom: 26px; z-index: 650; width: 330px; background: var(--s1); border: 1px solid var(--line2); box-shadow: 0 8px 24px rgba(0,0,0,.5); }
+.vp-h { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 6px 0 12px; background: var(--s2); border-bottom: 1px solid var(--line); font-weight: 700; }
+.vp-x { margin-left: auto; border: 0; background: none; color: var(--sub); font-size: 18px; width: 28px; height: 28px; }
+.vp-x:hover { color: var(--text); }
+.vpanel table { width: 100%; border-collapse: collapse; margin: 4px 0; }
+.vpanel td { padding: 4px 12px; font-size: 12.5px; vertical-align: top; }
+.vpanel td:first-child { color: var(--sub); width: 84px; white-space: nowrap; }
+.vpanel .bad { color: #ff8f92; font-weight: 600; }
+.soc { display: inline-block; width: 120px; height: 8px; background: var(--s3); vertical-align: 0; margin-right: 4px; }
+.soc i { display: block; height: 100%; background: var(--ok); }
+.soc i.low { background: var(--crit); }
+.vp-f { display: flex; gap: 6px; padding: 8px 12px 12px; border-top: 1px solid var(--line); }
+.vp-f .tbtn { flex: 1; }
+.veh.held { box-shadow: 0 0 0 3px var(--warn); }
+.lg-trail { width: 18px; height: 4px; background: #2f7cf0; }
