@@ -36,6 +36,7 @@
     </div>
     <label class="chk"><input type="checkbox" id="autoApprove" checked><span>자동 배차 승인</span></label>
     <button class="tbtn" id="btnReset" title="06:00부터 다시">초기화</button>
+    <button class="tbtn" id="btnPhone" title="어르신 전화 호출(ARS) 시연">전화 접수</button>
     <span class="tb-sep"></span>
     <span class="tb-state" id="simState">정지</span>
     <span class="spacer"></span>
@@ -60,6 +61,19 @@
     </div>
     <div class="incident" id="incident" hidden></div>
     <div class="vpanel" id="vpanel" hidden></div>
+    <div class="phone" id="phone" hidden>
+      <div class="ph-top"><span>죽장 DRT 1588-0000</span><span class="mono" id="phTimer">--:--</span></div>
+      <div class="ph-caller"><span>발신</span><select id="phCaller"></select></div>
+      <div class="ph-screen">
+        <div class="ph-state" id="phState">대기</div>
+        <div class="ph-text" id="phText">통화 버튼을 누르면 ARS로 연결됩니다</div>
+        <div class="ph-heard" id="phHeard"></div>
+      </div>
+      <div class="ph-sms" id="phSms" hidden></div>
+      <div class="ph-keys" id="phKeys"><button data-k="1"><b>1</b><small></small></button><button data-k="2"><b>2</b><small>ABC</small></button><button data-k="3"><b>3</b><small>DEF</small></button><button data-k="4"><b>4</b><small>GHI</small></button><button data-k="5"><b>5</b><small>JKL</small></button><button data-k="6"><b>6</b><small>MNO</small></button><button data-k="7"><b>7</b><small>PQRS</small></button><button data-k="8"><b>8</b><small>TUV</small></button><button data-k="9"><b>9</b><small>WXYZ</small></button><button data-k="*"><b>*</b><small>다시 듣기</small></button><button data-k="0"><b>0</b><small>상담원</small></button><button data-k="#"><b>#</b><small></small></button></div>
+      <div class="ph-bottom"><button class="ph-mic" id="phMic">음성 응답 켜짐</button><button class="ph-call" id="phCall">통화</button></div>
+      <div class="ph-note">가상 주민 · 시연용 ARS</div>
+    </div>
     <div class="notice" id="notice"></div>
   </section>
 

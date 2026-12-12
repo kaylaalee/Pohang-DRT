@@ -58,6 +58,7 @@
   // 호출 채널: 전날 예약 / 전화 / 앱. 실제 기록이 없어 고령 이용자가 많다는 가정으로 전화 70%를 배정
   const hash01 = (str) => { let h = 2166136261; for (const ch of str) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 10000) / 10000; };
   function channelOf(c, kind) {
+    if (c.channel) return c.channel;
     if (kind === "go" && c.call_min <= DRT.P.DAY_START) return "예약";
     return hash01(c.call_id + kind) < 0.7 ? "전화" : "앱";
   }
@@ -358,7 +359,7 @@
 
   // ---------------------------------------------------------------- 이벤트 로그 · 알림
   const CAT = { 배차: "dispatch", 승인: "dispatch", 불가: "dispatch", 재시도: "dispatch", 재배차: "dispatch", 구조: "dispatch",
-    승차: "board", 하차: "board", 알림: "notify" };
+    승차: "board", 하차: "board", 알림: "notify", 접수: "dispatch", 예약: "dispatch" };
   const feedItems = [];
   let feedFilter = "all", feedDirty = false;
   function feed(t, label, kind, text, hi) {
@@ -456,6 +457,7 @@
     logDecision(job, plan, out, a ? +a.dataset.approve + 1 : null, "manual");
     closeApproval();
     refreshSlow();
+    if (job.onDone) setTimeout(() => job.onDone(plan), 800);
   });
 
   // ---------------------------------------------------------------- 사고: 응급 · 고장
@@ -859,6 +861,7 @@
     vMarkers.clear();
     trailLayer.clearLayers(); trailLines.clear();
     feedItems.length = 0; feedDirty = true; $("#feed").innerHTML = "";
+    resetPhoneCalls();
     closeApproval(); setPlaying(false); refreshAlarmCount();
     const nGo = calls.filter((c) => c.want_go).length;
     feed(now, "시스템", "sys", `운행 개시 · 차량 ${N_VEH}대 입암 대기 · 금일 이용 예정 ${calls.length}명 (출발 호출 ${nGo}건)`);
@@ -884,6 +887,338 @@
       else notice(type === "emergency" ? "승객이 탑승한 차량이 없습니다" : "운행 중인 차량이 없습니다");
     }
   });
+
+  // ---------------------------------------------------------------- 전화 접수 (ARS 시연)
+  // 브라우저 음성 합성(안내)·음성 인식(응답)·키패드로 어르신 전화 호출을 받아, 같은 배차 엔진으로 처리한다.
+  // 등록 주민은 가상 데이터(residents 표), 실제 전화망은 쓰지 않는다.
+  const residents = rows("SELECT * FROM residents ORDER BY resident_id = 'KIM' DESC, resident_id");
+  const PH = { on: false, state: "idle", res: null, dest: null, day: null, time: null, digits: "", prompt: "", tries: 0,
+    t0: 0, timer: null, wait: null, rec: null, listening: false, wasPlaying: false, nPhone: 0, phoneIds: [] };
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let micOn = !!SR, koVoice = null;
+  const pickVoice = () => { koVoice = (speechSynthesis.getVoices() || []).find((v) => /^ko/i.test(v.lang)) || null; };
+  if ("speechSynthesis" in window) { pickVoice(); speechSynthesis.onvoiceschanged = pickVoice; }
+
+  $("#phCaller").innerHTML = residents.map((r) =>
+    `<option value="${esc(r.resident_id)}">${esc(r.name)} · ${esc(r.village)} · ${esc(r.phone)}</option>`).join("");
+  const DEST_NAME = { CITY: "포항 시내", IA: "입암", GG: "기계" };
+  const spokenTime = (m) => {
+    const h = Math.floor(m / 60) % 24, mm = Math.round(m % 60);
+    const ap = h < 12 ? "오전" : "오후", hh = h % 12 === 0 ? 12 : h % 12;
+    return `${ap} ${hh}시${mm ? ` ${mm}분` : ""}`;
+  };
+  const spokenStop = (id) => net.name(id).replace(/\s*\(.*\)/, "").replace(/-/g, " ");
+
+  // --- 소리: 버튼음(DTMF), 연결음
+  let actx = null;
+  function tone(fs, ms, gain = 0.08) {
+    try {
+      actx ||= new (window.AudioContext || window.webkitAudioContext)();
+      const g = actx.createGain(); g.gain.value = gain; g.connect(actx.destination);
+      for (const f of fs) { const o = actx.createOscillator(); o.frequency.value = f; o.connect(g); o.start(); o.stop(actx.currentTime + ms / 1000); }
+    } catch (e) { /* 소리 없이 진행 */ }
+  }
+  const DTMF = { 1: [697, 1209], 2: [697, 1336], 3: [697, 1477], 4: [770, 1209], 5: [770, 1336], 6: [770, 1477],
+    7: [852, 1209], 8: [852, 1336], 9: [852, 1477], "*": [941, 1209], 0: [941, 1336], "#": [941, 1477] };
+
+  // --- 말하기 / 듣기
+  function say(text, then) {
+    PH.prompt = text;
+    $("#phText").textContent = text;
+    stopListen(); clearTimeout(PH.wait);
+    if (!("speechSynthesis" in window)) { if (then) setTimeout(then, 600); return; }
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = "ko-KR"; u.rate = 0.92; if (koVoice) u.voice = koVoice;
+    let done = false;
+    const fin = () => { if (done) return; done = true; if (PH.on && then) then(); };
+    u.onend = fin; u.onerror = fin;
+    speechSynthesis.speak(u);
+    setTimeout(fin, 1500 + text.length * 260);   // onend가 안 오는 브라우저 대비
+  }
+  function ask(text) {   // 질문하고 응답을 기다림 (말 또는 키패드)
+    say(text, () => {
+      startListen();
+      PH.wait = setTimeout(() => {
+        if (!PH.on) return;
+        if (++PH.tries >= 3) return toOperator("응답이 없으셔서");
+        ask(PH.prompt);
+      }, 10000);
+    });
+  }
+  function startListen() {
+    if (!SR || !micOn || !PH.on) return;
+    try {
+      const r = new SR();
+      r.lang = "ko-KR"; r.interimResults = false; r.maxAlternatives = 3;
+      r.onresult = (e) => {
+        const alts = [...e.results[0]].map((a) => a.transcript.trim());
+        $("#phHeard").textContent = `음성 인식: "${alts[0]}"`;
+        onSpeech(alts);
+      };
+      r.onend = () => { PH.listening = false; drawMic(); };
+      r.onerror = () => { PH.listening = false; drawMic(); };
+      r.start(); PH.rec = r; PH.listening = true; drawMic();
+    } catch (e) { PH.listening = false; drawMic(); }
+  }
+  function stopListen() { try { PH.rec && PH.rec.abort(); } catch (e) {} PH.rec = null; PH.listening = false; drawMic(); }
+  function drawMic() {
+    const b = $("#phMic");
+    if (!SR) { b.textContent = "음성 인식 미지원"; b.disabled = true; return; }
+    b.textContent = !micOn ? "음성 응답 꺼짐" : PH.listening ? "듣는 중…" : "음성 응답 켜짐";
+    b.classList.toggle("on", micOn); b.classList.toggle("live", PH.listening);
+  }
+  $("#phMic").onclick = () => { micOn = !micOn; if (!micOn) stopListen(); else if (PH.on && PH.state !== "busy") startListen(); drawMic(); };
+
+  // --- 말 → 키 변환
+  const has = (alts, words) => alts.some((a) => words.some((w) => a.includes(w)));
+  const KO_NUM = { 한: 1, 두: 2, 세: 3, 네: 4, 다섯: 5, 여섯: 6, 일곱: 7, 여덟: 8, 아홉: 9, 열: 10, 열한: 11, 열두: 12 };
+  function parseTime(alts) {
+    for (const a of alts) {
+      const s = a.replace(/\s/g, "");
+      let h = null, m = 0;
+      let mt = s.match(/(\d{1,2})시(?:(\d{1,2})분|반)?/);
+      if (mt) { h = +mt[1]; m = mt[2] ? +mt[2] : /반/.test(s) ? 30 : 0; }
+      else {
+        mt = s.match(/(열두|열한|열|한|두|세|네|다섯|여섯|일곱|여덟|아홉)시(반)?/);
+        if (mt) { h = KO_NUM[mt[1]]; m = mt[2] ? 30 : 0; }
+        else if ((mt = s.match(/^(\d{1,2}):?(\d{2})$/))) { h = +mt[1]; m = +mt[2]; }
+      }
+      if (h == null) continue;
+      if (/오후|저녁|낮/.test(s) && h < 12) h += 12;
+      else if (!/오전|아침/.test(s) && h <= 7) h += 12;   // "두 시"는 오후 2시로
+      return h * 60 + m;
+    }
+    return null;
+  }
+  function onSpeech(alts) {
+    clearTimeout(PH.wait);
+    const st = PH.state;
+    if (has(alts, ["상담", "사람", "직원", "연결"])) return key("0", true);
+    if (has(alts, ["다시"])) return key("*", true);
+    if (st === "id" || st === "confirm" || st === "alt") {
+      if (has(alts, ["아니", "틀려", "다시"])) return key("2", true);
+      if (has(alts, ["네", "예", "맞", "응", "그래"])) return key("1", true);
+    } else if (st === "dest") {
+      if (has(alts, ["시내", "포항", "병원", "시장", "터미널"])) return key("1", true);
+      if (has(alts, ["입암", "보건", "면사무소", "농협"])) return key("2", true);
+      if (has(alts, ["기계"])) return key("3", true);
+    } else if (st === "when") {
+      if (has(alts, ["지금", "바로", "당장"])) return key("1", true);
+      if (has(alts, ["내일"])) return key("3", true);
+      if (has(alts, ["오늘", "시간"])) return key("2", true);
+      const t = parseTime(alts);
+      if (t != null) { PH.day = "today"; return gotTime(t); }
+    } else if (st === "time") {
+      const t = parseTime(alts);
+      if (t != null) return gotTime(t);
+    }
+    ask(`잘 알아듣지 못했습니다. ${PH.prompt.replace(/^잘 알아듣지 못했습니다\. /, "")}`);
+  }
+
+  // --- 통화 흐름
+  function key(k, fromVoice) {
+    if (!PH.on || PH.state === "busy" || PH.state === "end") return;
+    if (!fromVoice) { tone(DTMF[k], 140); $("#phHeard").textContent = `입력: ${k}`; }
+    clearTimeout(PH.wait); stopListen(); PH.tries = 0;
+    const st = PH.state;
+    if (k === "*") { PH.digits = ""; return ask(PH.prompt); }
+    if (k === "0" && !(st === "time" && !fromVoice)) return toOperator("요청하셔서");   // 시각 입력 중의 0은 숫자
+    if (st === "id") {
+      if (k === "1") return stepDest();
+      if (k === "2") return toOperator("등록 정보가 다르셔서");
+    } else if (st === "dest") {
+      const d = { 1: "CITY", 2: "IA", 3: "GG" }[k];
+      if (d) { PH.dest = d; return stepWhen(); }
+    } else if (st === "when") {
+      if (k === "1") { PH.day = "now"; PH.time = null; return stepConfirm(); }
+      if (k === "2" || k === "3") { PH.day = k === "2" ? "today" : "tomorrow"; return stepTime(); }
+    } else if (st === "time" && /\d/.test(k)) {
+      PH.digits += k;
+      $("#phHeard").textContent = `입력: ${PH.digits.padEnd(4, "_")}`;
+      if (PH.digits.length < 4) { startListen(); return; }
+      const h = +PH.digits.slice(0, 2), m = +PH.digits.slice(2);
+      PH.digits = "";
+      if (h > 23 || m > 59) return ask("시각을 다시 눌러 주세요. 오후 두 시는 1, 4, 0, 0 입니다.");
+      return gotTime(h * 60 + m);
+    } else if (st === "confirm") {
+      if (k === "1") return submit();
+      if (k === "2") return stepDest();
+    } else if (st === "alt") {
+      const a = PH.alt; PH.alt = null;
+      if (k === "1") { PH.time = a.t; return dispatchPhone(a.id, a.t, a.ps); }
+      if (k === "2") return dispatchPhone(a.id, PH.time, []);
+      PH.alt = a;
+    }
+    ask(`잘못 누르셨습니다. ${PH.prompt.replace(/^잘못 누르셨습니다\. /, "")}`);
+  }
+  const setState = (s, label) => { PH.state = s; $("#phState").textContent = label; };
+  function stepDest() { setState("dest", "목적지 선택"); ask("어디로 가세요? 포항 시내는 1번, 입암은 2번, 기계는 3번을 눌러 주세요."); }
+  function stepWhen() { setState("when", "출발 시점"); ask("언제 가세요? 지금 바로는 1번, 오늘 시간을 정하시려면 2번, 내일 예약은 3번을 눌러 주세요."); }
+  function stepTime() {
+    setState("time", "도착 시각"); PH.digits = "";
+    ask("도착하실 시각을 네 자리로 누르시거나 말씀해 주세요. 오후 두 시는 1, 4, 0, 0 입니다. 상담원 연결은 별표 다음 0번입니다.");
+  }
+  function gotTime(t) {
+    if (PH.day === "today" && t < now + 30) {
+      setState("time", "도착 시각");
+      return ask(`${spokenTime(now)}부터 30분 안에는 도착하기 어렵습니다. 다른 시각을 눌러 주세요.`);
+    }
+    if (t > 22 * 60) { setState("time", "도착 시각"); return ask("운행은 밤 10시까지입니다. 다른 시각을 눌러 주세요."); }
+    PH.time = t; stepConfirm();
+  }
+  function stepConfirm() {
+    setState("confirm", "접수 확인");
+    const when = PH.day === "now" ? "지금 바로 출발해서" : `${PH.day === "tomorrow" ? "내일" : "오늘"} ${spokenTime(PH.time)}까지`;
+    ask(`${when} ${DEST_NAME[PH.dest]}${PH.day === "now" ? "에 가시는" : " 도착하시는"} 것 맞으시면 1번, 다시 하시려면 2번을 눌러 주세요.`);
+  }
+  function toOperator(why) {
+    setState("busy", "상담원 연결");
+    feed(now, "상담", "warn", `전화 상담 요청 · ${esc(PH.res.name)} (${esc(PH.res.village)}) · ${why}`, true);
+    notice(`전화 상담 요청 · ${PH.res.name}`);
+    say(`${why} 관제센터 상담원에게 연결해 드리겠습니다. 잠시만 기다려 주세요.`, () => hangup(true));
+  }
+  function sms(text) {
+    $("#phSms").hidden = false;
+    $("#phSms").innerHTML = `<div class="sms-h">문자 · 죽장 DRT</div><div>${esc(text)}</div>`;
+    tone([880], 90, 0.05); setTimeout(() => tone([1175], 120, 0.05), 120);
+  }
+
+  function submit() {
+    const r = PH.res;
+    if (PH.day === "tomorrow") {
+      setState("end", "예약 접수");
+      feed(now, "예약", "info", `<span class="ch">전화</span>내일 예약 접수 · ${esc(r.name)} (${esc(r.village)}) → ${DEST_NAME[PH.dest]} ${hm(PH.time)} 도착`, true);
+      sms(`[죽장 DRT] ${r.name}님, 내일 ${hm(PH.time)} ${DEST_NAME[PH.dest]} 도착 예약이 접수되었습니다. 탑승 시각은 오늘 저녁 문자로 안내드립니다.`);
+      return say(`내일 ${spokenTime(PH.time)} ${DEST_NAME[PH.dest]} 도착으로 예약이 접수되었습니다. 탑승 시각과 정류장은 오늘 저녁에 문자로 알려 드립니다. 이용해 주셔서 감사합니다.`, () => hangup());
+    }
+    setState("busy", "배차 확인 중");
+    say("배차를 확인하고 있습니다. 잠시만 기다려 주세요.", () => {});
+    const id = `T${String(PH.nPhone + 1).padStart(3, "0")}`;
+    const findPlans = (t) => {
+      const req = { rid: id + "g", tCall: now, kind: "go", home: r.home_stop, dest: PH.dest, time: t, name: r.name, callId: id };
+      let ps = DRT.propose(net, req, sim.fleet, now);
+      if (!ps.length) ps = DRT.propose(net, req, sim.fleet, now, 4);
+      return ps;
+    };
+    sim.step(now);
+    if (PH.day === "now") {
+      for (const t of [60, 90, 120, 150, 180].map((d) => now + d)) { const ps = findPlans(t); if (ps.length) return setTimeout(() => dispatchPhone(id, t, ps), 1500); }
+      return setTimeout(() => dispatchPhone(id, now + 120, []), 1500);
+    }
+    const ps = findPlans(PH.time);
+    if (ps.length) return setTimeout(() => dispatchPhone(id, PH.time, ps), 1500);
+    // 요청 시각엔 차가 없으면 앞뒤 시각을 찾아 제안
+    for (const d of [-30, 30, -60, 60, 90, 120]) {
+      const t = PH.time + d;
+      if (t < now + 30 || t > 22 * 60) continue;
+      const alt = findPlans(t);
+      if (alt.length) {
+        PH.alt = { id, t, ps: alt };
+        return setTimeout(() => {
+          setState("alt", "다른 시각 제안");
+          ask(`요청하신 ${spokenTime(PH.time)}에는 배차할 수 있는 차량이 없습니다. ${spokenTime(t)} 도착은 가능합니다. 이 시각으로 하시려면 1번, 버스 안내를 받으시려면 2번을 눌러 주세요.`);
+        }, 1500);
+      }
+    }
+    setTimeout(() => dispatchPhone(id, PH.time, []), 1500);
+  }
+  function dispatchPhone(id, time, plans) {
+    const r = PH.res;
+    setState("busy", "배차 확인 중");
+    PH.nPhone++;
+    const c = { call_id: id, name: r.name, village: r.village, home_stop: r.home_stop, walk_m: r.walk_m, dest: PH.dest,
+      appt_min: time, stay_min: 90, ready_min: time + 90, call_min: now, want_go: 1, want_back: 0, bus_ok_go: 1, bus_ok_back: 1, channel: "전화" };
+    callMap.set(id, c); sim.calls.set(id, c); sim.res.set(id, {}); PH.phoneIds.push(id);
+    run(`INSERT INTO calls (call_id, name, village, home_stop, walk_m, dest, appt_min, stay_min, ready_min, call_min, want_go, want_back, bus_ok_go, bus_ok_back)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, [id, c.name, c.village, c.home_stop, c.walk_m, c.dest, time, c.stay_min, c.ready_min, now, 1, 0, 1, 1]);
+    const req = { rid: id + "g", tCall: now, kind: "go", home: r.home_stop, dest: PH.dest, time, name: r.name, callId: id };
+    const job = { event: { t: now, seq: -1, kind: "go", callId: id, tries: 0 }, req, plans, call: c, onDone: (plan) => tellResult(plan, c) };
+    feed(now, "접수", "info", `<span class="ch">전화</span>ARS 접수 · ${esc(r.name)} (${esc(r.village)}) → ${DEST_NAME[PH.dest]}` +
+      (PH.day === "now" ? " · 지금 출발" : ` · ${hm(time)} 도착 희망`), true);
+    const go = () => {
+      if (pending) { setTimeout(go, 500); return; }
+      if (!autoBox.checked && plans.length) {
+        say("관제센터에서 배차를 확인하고 있습니다. 잠시만 기다려 주세요.", () => {});
+        openApproval(job); notice(`전화 접수 · ${r.name} 배차안을 승인해 주세요`); refreshSlow(); return;
+      }
+      const plan = plans[0] || null;
+      logDecision(job, plan, sim.decide(job, plan), plan ? 1 : null, "auto");
+      refreshSlow();
+      setTimeout(() => tellResult(plan, c), 1000);
+    };
+    go();
+  }
+  function tellResult(plan, c) {
+    if (!PH.on) return;
+    setState("end", plan ? "배차 완료" : "배차 불가");
+    if (!plan) {
+      sms(`[죽장 DRT] ${c.name}님, 요청하신 시간에는 배차 가능한 차량이 없습니다. 관제센터에서 버스 이용을 안내해 드리겠습니다.`);
+      return say("죄송합니다. 요청하신 시간에는 배차할 수 있는 차량이 없습니다. 관제센터에서 버스 이용을 따로 안내해 드리겠습니다.", () => hangup());
+    }
+    const vno = plan.vehicle.vid.split("-")[1], b = plan.leg.bus;
+    const hubName = plan.leg.hub === "GG" ? "기계환승센터" : "입암";
+    let txt = `배차가 완료되었습니다. ${spokenTime(plan.pick)}에 ${spokenStop(plan.leg.frm)} 정류장에서 ${vno}호차를 타세요.`;
+    let msg = `[죽장 DRT] ${c.name}님 ${hm(plan.pick)} ${net.name(plan.leg.frm)} 정류장 ${vno}호차 탑승`;
+    if (b) {
+      txt += ` ${hubName}에서 ${b.line}번 버스 ${spokenTime(b.dep)} 차로 갈아타시면 ${spokenTime(b.arr)}에 시내에 도착합니다.`;
+      msg += ` → ${hubName} ${b.line}번 ${hm(b.dep)} 환승 → 시내 ${hm(b.arr)} 도착`;
+    } else msg += ` → ${DEST_NAME[c.dest]} ${hm(plan.drop)} 도착`;
+    txt += " 탑승 시각은 문자로도 보내 드립니다. 볼일 끝나시면 다시 전화 주세요.";
+    sms(msg);
+    selectVehicle(plan.vehicle.vid);   // 배정된 차와 운행 계획을 지도에 표시
+    say(txt, () => hangup());
+  }
+
+  function tickTimer() {
+    const s = Math.floor((Date.now() - PH.t0) / 1000);
+    $("#phTimer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
+  }
+  function dial() {
+    if (PH.on) return hangup();
+    const r = residents.find((x) => x.resident_id === $("#phCaller").value);
+    Object.assign(PH, { on: true, res: r, dest: null, day: null, time: null, digits: "", tries: 0, t0: Date.now() });
+    PH.wasPlaying = playing; setPlaying(false); refreshSlow();   // 통화하는 동안 시계 멈춤
+    $("#phone").classList.add("calling"); $("#phCall").textContent = "종료";
+    $("#phCaller").disabled = true; $("#phSms").hidden = true; $("#phHeard").textContent = "";
+    PH.timer = setInterval(tickTimer, 500); tickTimer();
+    setState("ring", "연결 중"); $("#phText").textContent = "죽장 DRT 1588-0000 연결 중…";
+    tone([440, 480], 900, 0.05); setTimeout(() => tone([440, 480], 900, 0.05), 1500);
+    setTimeout(() => {
+      if (!PH.on) return;
+      setState("id", "본인 확인");
+      ask(`안녕하세요, 죽장 DRT입니다. ${r.village} ${r.name} 어르신 맞으시면 1번, 아니시면 2번을 눌러 주세요. 상담원 연결은 0번입니다.`);
+    }, 2600);
+  }
+  function hangup(keepPaused) {
+    if (!PH.on) return;
+    PH.on = false; clearTimeout(PH.wait); clearInterval(PH.timer); stopListen();
+    if ("speechSynthesis" in window) speechSynthesis.cancel();
+    $("#phone").classList.remove("calling"); $("#phCall").textContent = "통화";
+    $("#phCaller").disabled = false;
+    if (PH.state !== "end") setState("idle", "통화 종료"); else $("#phState").textContent += " · 통화 종료";
+    tone([480, 620], 250, 0.04);
+    if (PH.wasPlaying && !keepPaused && !pending) setPlaying(true);
+    refreshSlow();
+  }
+  $("#phCall").onclick = dial;
+  $("#phKeys").onclick = (e) => { const b = e.target.closest("button[data-k]"); if (b) key(b.dataset.k); };
+  $("#btnPhone").onclick = () => {
+    const show = $("#phone").hidden;
+    $("#phone").hidden = !show;
+    $(".map-wrap").classList.toggle("phone-on", show);
+    $("#btnPhone").classList.toggle("on", show);
+    if (!show) hangup();
+  };
+  drawMic();
+  function resetPhoneCalls() {
+    for (const id of PH.phoneIds) callMap.delete(id);
+    PH.phoneIds = []; PH.nPhone = 0;
+    run("DELETE FROM calls WHERE call_id LIKE 'T%'");
+    hangup(true);
+    $("#phSms").hidden = true; setState("idle", "대기");
+    $("#phText").textContent = "통화 버튼을 누르면 ARS로 연결됩니다"; $("#phHeard").textContent = "";
+  }
 
   // ---------------------------------------------------------------- 탭
   function setTab(t) {
@@ -965,6 +1300,7 @@
     dispatch_log: ["배차·승인·탑승·하차 기록", "운행 중 INSERT"],
     alarms: ["응급 · 고장 알람", "운행 중 발생 시 INSERT"],
     params: ["설정값", "정원, 우회 한도, λ …"],
+    residents: ["등록 주민 (가상)", "전화 접수 시 발신 번호로 본인 확인"],
   };
   const REL = {
     calls: { home_stop: "→ stops" },
@@ -972,6 +1308,7 @@
     bus_trips: { hub: "→ stops (IA·GG)" },
     dispatch_log: { call_id: "→ calls", vehicle_id: "→ vehicles" },
     alarms: { vehicle_id: "→ vehicles", stop_id: "→ stops" },
+    residents: { home_stop: "→ stops", resident_id: "→ calls" },
   };
   function drawSchema() {
     const tables = rows("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").map((r) => r.name);

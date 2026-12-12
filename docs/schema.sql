@@ -83,4 +83,13 @@ CREATE TABLE alarms (
   resolved   INTEGER DEFAULT 0
 );
 
+CREATE TABLE residents (        -- 등록 주민 (가상): 전화 접수 시 발신 번호로 본인 확인
+  resident_id TEXT PRIMARY KEY, -- calls.call_id 와 같은 값 (KIM, O000 …)
+  name        TEXT,
+  village     TEXT,
+  home_stop   TEXT REFERENCES stops(stop_id),
+  walk_m      REAL,             -- 집 → 가상 정류장 도보 거리
+  phone       TEXT              -- 가상 전화번호 (실제 번호 아님)
+);
+
 CREATE TABLE params (key TEXT PRIMARY KEY, value TEXT);

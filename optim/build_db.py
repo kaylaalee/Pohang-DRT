@@ -119,6 +119,15 @@ CREATE TABLE alarms (
   resolved   INTEGER DEFAULT 0
 );
 
+CREATE TABLE residents (        -- 등록 주민 (가상): 전화 접수 시 발신 번호로 본인 확인
+  resident_id TEXT PRIMARY KEY, -- calls.call_id 와 같은 값 (KIM, O000 …)
+  name        TEXT,
+  village     TEXT,
+  home_stop   TEXT REFERENCES stops(stop_id),
+  walk_m      REAL,             -- 집 → 가상 정류장 도보 거리
+  phone       TEXT              -- 가상 전화번호 (실제 번호 아님)
+);
+
 CREATE TABLE params (key TEXT PRIMARY KEY, value TEXT);
 """
 
@@ -199,6 +208,10 @@ def main():
                      o["A"], o["S"], o["R"], o["call"], int(want_go), int(want_back),
                      int(bool(b.get("ok_go"))), g("leave"), g("go_arr"),
                      int(bool(b.get("ok_back"))), g("back_dep"), g("home")))
+    # 등록 주민 (가상): calls 의 사람들에게 가상 전화번호를 붙임
+    rows = con.execute("SELECT call_id, name, village, home_stop, walk_m FROM calls ORDER BY call_id = 'KIM' DESC, call_id").fetchall()
+    for i, r in enumerate(rows):
+        con.execute("INSERT INTO residents VALUES (?,?,?,?,?,?)", (*r, f"010-0000-{1000 + i:04d}"))
     # params
     P = dict(capacity=D.CAP, boarding_min=D.BOARD, transfer_min=D.TRANSFER, max_detour_min=D.MAX_DETOUR,
              max_hub_wait_min=D.MAX_HUB_WAIT, bus_choices=D.BUS_CHOICES, lambda_=D.LAMBDA,

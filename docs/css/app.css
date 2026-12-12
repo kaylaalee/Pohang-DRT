@@ -267,3 +267,34 @@ table.res tr:hover td { background: var(--s1); }
 .vp-f .tbtn { flex: 1; }
 .veh.held { box-shadow: 0 0 0 3px var(--warn); }
 .lg-trail { width: 18px; height: 4px; background: #2f7cf0; }
+
+/* 전화 접수 (ARS 시연) */
+.tbtn.on { background: var(--s3); border-color: var(--accent); color: #fff; }
+.map-wrap.phone-on .incident { left: 332px; }
+.map-wrap.phone-on .legend { left: 332px; }
+.phone { position: absolute; left: 10px; top: 10px; z-index: 720; width: 310px; background: #0c0d0f; border: 1px solid #3a3f46;
+  border-radius: 22px; padding: 12px 12px 10px; box-shadow: 0 12px 30px rgba(0,0,0,.55); color: var(--text); }
+.ph-top { display: flex; justify-content: space-between; font-size: 12px; color: var(--sub); padding: 0 6px 8px; }
+.ph-caller { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--sub); padding: 0 4px 8px; }
+.ph-caller select { flex: 1; min-width: 0; background: var(--s2); color: var(--text); border: 1px solid var(--line2); border-radius: 6px; height: 28px; font: inherit; font-size: 12px; }
+.ph-screen { background: #15181c; border: 1px solid var(--line); border-radius: 12px; padding: 10px 12px; min-height: 132px; }
+.ph-state { font-size: 11.5px; font-weight: 700; color: var(--sub); }
+.phone.calling .ph-state { color: #6fd39a; }
+.ph-text { font-size: 15px; line-height: 1.5; margin-top: 5px; font-weight: 600; }
+.ph-heard { font-size: 12px; color: #e8bd6a; margin-top: 6px; min-height: 16px; }
+.ph-sms { margin-top: 8px; background: #1f2a3a; border: 1px solid #2b4a78; border-radius: 12px; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; }
+.sms-h { font-size: 11px; color: #8fb9ff; font-weight: 700; margin-bottom: 2px; }
+.ph-keys { display: grid; grid-template-columns: repeat(3, 1fr); gap: 7px; margin-top: 10px; }
+.ph-keys button { height: 46px; border-radius: 23px; border: 0; background: #23272c; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05; }
+.ph-keys button:hover { background: #2d3238; }
+.ph-keys button:active { background: #3a4048; }
+.ph-keys b { font-size: 19px; font-weight: 600; }
+.ph-keys small { font-size: 9.5px; color: var(--sub); }
+.ph-bottom { display: flex; gap: 8px; margin-top: 10px; }
+.ph-mic { flex: 1; height: 40px; border-radius: 20px; border: 1px solid var(--line2); background: none; font-size: 12px; color: var(--sub); }
+.ph-mic.on { color: var(--text); }
+.ph-mic.live { border-color: #e8bd6a; color: #e8bd6a; }
+.ph-mic:disabled { opacity: .5; }
+.ph-call { width: 96px; height: 40px; border-radius: 20px; border: 0; background: #2ea05a; color: #fff; font-weight: 700; }
+.phone.calling .ph-call { background: var(--crit); }
+.ph-note { text-align: center; font-size: 10.5px; color: var(--dim); margin-top: 8px; }
