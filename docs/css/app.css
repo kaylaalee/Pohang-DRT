@@ -295,6 +295,6 @@ table.res tr:hover td { background: var(--s1); }
 .ph-mic.on { color: var(--text); }
 .ph-mic.live { border-color: #e8bd6a; color: #e8bd6a; }
 .ph-mic:disabled { opacity: .5; }
-.ph-call { width: 96px; height: 40px; border-radius: 20px; border: 0; background: #2ea05a; color: #fff; font-weight: 700; }
+.ph-call { flex: 1; width: 96px; height: 40px; border-radius: 20px; border: 0; background: #2ea05a; color: #fff; font-weight: 700; }
 .phone.calling .ph-call { background: var(--crit); }
 .ph-note { text-align: center; font-size: 10.5px; color: var(--dim); margin-top: 8px; }

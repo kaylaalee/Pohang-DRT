@@ -14,7 +14,7 @@
   const SQL = await initSqlJs({ locateFile: (f) => `lib/sqljs/${f}` });
   let db;
   try {
-    const buf = await (await fetch("drt.db?v=9", { cache: "no-store" })).arrayBuffer();
+    const buf = await (await fetch("drt.db?v=11", { cache: "no-store" })).arrayBuffer();
     db = new SQL.Database(new Uint8Array(buf));
   } catch (e) {
     $("#loading").innerHTML = `<div style="max-width:520px;line-height:1.8">drt.db 로드 실패<br>
@@ -900,7 +900,7 @@
   }
   const PH = { on: false, state: "idle", res: null, dest: null, day: null, time: null, digits: "", prompt: "", tries: 0,
     t0: 0, timer: null, wait: null, rec: null, listening: false, wasPlaying: false, nPhone: 0, phoneIds: [] };
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const SR = null;   // 음성 인식은 쓰지 않음 (키패드 입력만). 오인식으로 단계가 건너뛰는 문제 때문
   let micOn = !!SR, koVoice = null;
   // 기본 한국어 여성 목소리(맥 '유나')로 고정. 없으면 첫 번째 한국어 목소리
   function pickVoice() {
@@ -932,7 +932,10 @@
     7: [852, 1209], 8: [852, 1336], 9: [852, 1477], "*": [941, 1209], 0: [941, 1336], "#": [941, 1477] };
 
   // --- 말하기 / 듣기
+  // 새 안내가 시작되면 이전 안내의 끝 처리(다음 단계·재질문 타이머)는 무시한다 (gen 번호로 구분)
+  PH.gen = 0;
   function say(text, then) {
+    const g = ++PH.gen;
     PH.prompt = text;
     $("#phText").textContent = text;
     stopListen(); clearTimeout(PH.wait);
@@ -941,16 +944,17 @@
     const u = new SpeechSynthesisUtterance(text);
     u.lang = "ko-KR"; u.rate = 0.92; if (koVoice) u.voice = koVoice;
     let done = false;
-    const fin = () => { if (done) return; done = true; if (PH.on && then) then(); };
+    const fin = () => { if (done || g !== PH.gen) return; done = true; if (PH.on && then) then(); };
     u.onend = fin; u.onerror = fin;
     speechSynthesis.speak(u);
     setTimeout(fin, 1500 + text.length * 260);   // onend가 안 오는 브라우저 대비
   }
-  function ask(text) {   // 질문하고 응답을 기다림 (말 또는 키패드)
+  function ask(text) {   // 질문하고 키패드 응답을 기다림, 10초 응답 없으면 다시 물음
     say(text, () => {
-      startListen();
+      const g = PH.gen;
+      clearTimeout(PH.wait);
       PH.wait = setTimeout(() => {
-        if (!PH.on) return;
+        if (!PH.on || g !== PH.gen) return;
         if (++PH.tries >= 3) return toOperator("응답이 없으셔서");
         ask(PH.prompt);
       }, 10000);
@@ -974,11 +978,12 @@
   function stopListen() { try { PH.rec && PH.rec.abort(); } catch (e) {} PH.rec = null; PH.listening = false; drawMic(); }
   function drawMic() {
     const b = $("#phMic");
+    if (!b) return;
     if (!SR) { b.textContent = "음성 인식 미지원"; b.disabled = true; return; }
     b.textContent = !micOn ? "음성 응답 꺼짐" : PH.listening ? "듣는 중…" : "음성 응답 켜짐";
     b.classList.toggle("on", micOn); b.classList.toggle("live", PH.listening);
   }
-  $("#phMic").onclick = () => { micOn = !micOn; if (!micOn) stopListen(); else if (PH.on && PH.state !== "busy") startListen(); drawMic(); };
+  if ($("#phMic")) $("#phMic").onclick = () => { micOn = !micOn; if (!micOn) stopListen(); else if (PH.on && PH.state !== "busy") startListen(); drawMic(); };
 
   // --- 말 → 키 변환
   const has = (alts, words) => alts.some((a) => words.some((w) => a.includes(w)));
@@ -1067,7 +1072,7 @@
   function stepWhen() { setState("when", "출발 시점"); ask("언제 가세요? 지금 바로는 1번, 오늘 시간을 정하시려면 2번, 내일 예약은 3번을 눌러 주세요."); }
   function stepTime() {
     setState("time", "도착 시각"); PH.digits = "";
-    ask("도착하실 시각을 네 자리로 누르시거나 말씀해 주세요. 오후 두 시는 1, 4, 0, 0 입니다. 상담원 연결은 별표 다음 0번입니다.");
+    ask("도착하실 시각을 네 자리로 눌러 주세요. 오후 두 시는 1, 4, 0, 0 입니다. 상담원 연결은 별표 다음 0번입니다.");
   }
   function gotTime(t) {
     if (PH.day === "today" && t < now + 30) {
