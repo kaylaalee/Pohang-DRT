@@ -891,7 +891,13 @@
   // ---------------------------------------------------------------- 전화 접수 (ARS 시연)
   // 브라우저 음성 합성(안내)·음성 인식(응답)·키패드로 어르신 전화 호출을 받아, 같은 배차 엔진으로 처리한다.
   // 등록 주민은 가상 데이터(residents 표), 실제 전화망은 쓰지 않는다.
-  const residents = rows("SELECT * FROM residents ORDER BY resident_id = 'KIM' DESC, resident_id");
+  // residents 표가 없는 예전 drt.db(캐시 등)여도 멈추지 않게 calls 표로 대신 만든다
+  let residents;
+  try { residents = rows("SELECT * FROM residents ORDER BY resident_id = 'KIM' DESC, resident_id"); }
+  catch (e) {
+    residents = rows("SELECT call_id AS resident_id, name, village, home_stop, walk_m FROM calls ORDER BY call_id = 'KIM' DESC, call_id")
+      .map((r, i) => Object.assign(r, { phone: `010-0000-${String(1000 + i).padStart(4, "0")}` }));
+  }
   const PH = { on: false, state: "idle", res: null, dest: null, day: null, time: null, digits: "", prompt: "", tries: 0,
     t0: 0, timer: null, wait: null, rec: null, listening: false, wasPlaying: false, nPhone: 0, phoneIds: [] };
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
